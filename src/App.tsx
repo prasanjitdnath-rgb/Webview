@@ -28,7 +28,7 @@ import {COLORS} from './theme';
 import {DEFAULT_TOGGLE_SETTINGS, ToastState, ToastVariant, ToggleSettings} from './types';
 
 export default function App() {
-  const webViewRef = useRef<WebView | null>(null);
+  const webViewRef = useRef<WebView<{}> | null>(null);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -342,7 +342,7 @@ export default function App() {
         <ErrorView onRetry={handleRetry} />
       ) : (
         <View style={styles.webViewContainer}>
-          <WebView
+          <WebView<{}>
             ref={webViewRef}
             source={{uri: APP_CONFIG.defaultUrl}}
             userAgent={userAgent}
