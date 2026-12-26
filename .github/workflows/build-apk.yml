@@ -1,0 +1,89 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: APK build type
+        required: true
+        default: debug
+        type: choice
+        options:
+          - debug
+          - release
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006"
+
+      - name: Bootstrap React Native Android template
+        run: |
+          if [ ! -d "android" ]; then
+            TMP_DIR=$(mktemp -d)
+            (cd "$TMP_DIR" && npx --yes @react-native-community/cli@latest init WebViewMediaShell \
+              --version 0.79.2 \
+              --skip-install \
+              --skip-git-init \
+              --pm npm)
+            cp -r "$TMP_DIR/WebViewMediaShell/android" ./android
+            [ -f babel.config.js ] || cp "$TMP_DIR/WebViewMediaShell/babel.config.js" ./babel.config.js
+            [ -f metro.config.js ] || cp "$TMP_DIR/WebViewMediaShell/metro.config.js" ./metro.config.js
+            [ -f Gemfile ] || cp "$TMP_DIR/WebViewMediaShell/Gemfile" ./Gemfile
+            rm -rf "$TMP_DIR"
+          fi
+
+      - name: Install npm dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Run TypeScript type check
+        run: npm run typecheck
+
+      - name: Prepare Android project & patches
+        run: npm run prepare:android
+
+      - name: Make gradlew executable
+        run: chmod +x android/gradlew
+
+      - name: Build APK
+        working-directory: android
+        env:
+          BUILD_TYPE: ${{ github.event.inputs.build_type || 'debug' }}
+        run: |
+          if [ "$BUILD_TYPE" = "release" ]; then
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          else
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mediashell-${{ github.event.inputs.build_type || 'debug' }}-apk
+          path: android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 30
