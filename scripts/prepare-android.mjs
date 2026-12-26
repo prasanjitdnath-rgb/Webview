@@ -30,63 +30,70 @@ if (!appGradle.includes('react-native-vector-icons/fonts.gradle')) {
   fs.writeFileSync(appGradlePath, appGradle, 'utf8');
 }
 
-// 3. Patch root android/build.gradle to auto-assign AGP 8 namespaces for older RN modules
-const rootGradlePath = path.join(androidDir, 'build.gradle');
-let rootGradle = fs.readFileSync(rootGradlePath, 'utf8');
-const namespacePatchMarker = '// AGP 8 namespace compatibility patch';
-if (!rootGradle.includes(namespacePatchMarker)) {
-  rootGradle += `
-${namespacePatchMarker}
-subprojects {
-    afterEvaluate { project ->
-        if (project.hasProperty('android')) {
-            project.android {
-                if (namespace == null) {
-                    def manifestFile = file("\${project.projectDir}/src/main/AndroidManifest.xml")
-                    if (manifestFile.exists()) {
-                        def matcher = manifestFile.text =~ /package="([^"]+)"/
-                        if (matcher) {
-                            namespace matcher[0][1]
-                        }
-                    }
-                    if (namespace == null) {
-                        namespace project.group
-                    }
-                }
-            }
-        }
+// 3. Patch legacy RN libraries directly in node_modules (avoids Gradle 8.13 afterEvaluate errors)
+function findPackageDirs(nodeModulesDir) {
+  if (!fs.existsSync(nodeModulesDir)) {
+    return [];
+  }
+  const dirs = [];
+  for (const entry of fs.readdirSync(nodeModulesDir, {withFileTypes: true})) {
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) {
+      continue;
     }
-}
-`;
-  fs.writeFileSync(rootGradlePath, rootGradle, 'utf8');
+    const full = path.join(nodeModulesDir, entry.name);
+    if (entry.name.startsWith('@')) {
+      for (const sub of fs.readdirSync(full, {withFileTypes: true})) {
+        if (sub.isDirectory() || sub.isSymbolicLink()) {
+          dirs.push(path.join(full, sub.name));
+        }
+      }
+    } else {
+      dirs.push(full);
+    }
+  }
+  return dirs;
 }
 
-// 4. Patch legacy packages' manifests/build.gradle if they still declare package= or compile
-for (const pkg of ['react-native-system-setting', 'react-native-orientation-locker']) {
-  const pkgAndroidDir = path.join(root, 'node_modules', pkg, 'android');
-  const pkgManifest = path.join(pkgAndroidDir, 'src', 'main', 'AndroidManifest.xml');
+let patchedCount = 0;
+for (const pkgDir of findPackageDirs(path.join(root, 'node_modules'))) {
+  const pkgAndroidDir = path.join(pkgDir, 'android');
   const pkgGradle = path.join(pkgAndroidDir, 'build.gradle');
-  if (fs.existsSync(pkgGradle)) {
-    let gradleTxt = fs.readFileSync(pkgGradle, 'utf8');
-    gradleTxt = gradleTxt.replace(/\bcompile(\s+['"(])/g, 'implementation$1');
-    fs.writeFileSync(pkgGradle, gradleTxt, 'utf8');
+  if (!fs.existsSync(pkgGradle)) {
+    continue;
   }
-  if (fs.existsSync(pkgManifest) && fs.existsSync(pkgGradle)) {
+  let gradleTxt = fs.readFileSync(pkgGradle, 'utf8');
+  let changed = false;
+
+  // Replace deprecated Gradle `compile` configuration with `implementation`
+  const nextGradle = gradleTxt.replace(/^(\s*)compile(\s+['"(])/gm, '$1implementation$2');
+  if (nextGradle !== gradleTxt) {
+    gradleTxt = nextGradle;
+    changed = true;
+  }
+
+  // Add AGP 8 `namespace` from AndroidManifest.xml if missing
+  const pkgManifest = path.join(pkgAndroidDir, 'src', 'main', 'AndroidManifest.xml');
+  if (fs.existsSync(pkgManifest)) {
     const manifestTxt = fs.readFileSync(pkgManifest, 'utf8');
     const match = manifestTxt.match(/package="([^"]+)"/);
     if (match) {
       const pkgName = match[1];
-      let gradleTxt = fs.readFileSync(pkgGradle, 'utf8');
-      if (!/namespace\s+['"]/.test(gradleTxt)) {
-        gradleTxt = gradleTxt.replace(/android\s*\{/, `android {\n    namespace "${pkgName}"`);
-        fs.writeFileSync(pkgGradle, gradleTxt, 'utf8');
+      if (!/\bnamespace\s*(?:=\s*)?['"]/.test(gradleTxt) && /\bandroid\s*\{/.test(gradleTxt)) {
+        gradleTxt = gradleTxt.replace(/\bandroid\s*\{/, `android {\n    namespace "${pkgName}"`);
+        changed = true;
       }
       fs.writeFileSync(pkgManifest, manifestTxt.replace(/\s*package="[^"]+"/, ''), 'utf8');
+      patchedCount++;
     }
   }
-}
 
-// 5. Update app_name in strings.xml
+  if (changed) {
+    fs.writeFileSync(pkgGradle, gradleTxt, 'utf8');
+  }
+}
+console.log(`Patched AGP 8 compatibility for ${patchedCount} Android library manifest(s).`);
+
+// 4. Update app_name in strings.xml
 const stringsPath = path.join(appDir, 'src', 'main', 'res', 'values', 'strings.xml');
 if (fs.existsSync(stringsPath)) {
   let stringsXml = fs.readFileSync(stringsPath, 'utf8');
@@ -98,7 +105,7 @@ if (fs.existsSync(stringsPath)) {
   fs.writeFileSync(stringsPath, stringsXml, 'utf8');
 }
 
-// 6. Set newArchEnabled=false for broad compatibility with community modules
+// 5. Set newArchEnabled=false for broad compatibility with community modules
 const gradlePropsPath = path.join(androidDir, 'gradle.properties');
 if (fs.existsSync(gradlePropsPath)) {
   let props = fs.readFileSync(gradlePropsPath, 'utf8');
