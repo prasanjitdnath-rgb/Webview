@@ -41,7 +41,7 @@ if (fs.existsSync(mainAppPath)) {
     fs.writeFileSync(mainAppPath, updated, 'utf8');
   }
 } else {
-  console.warn(`MainApplication.kt not found at ${mainAppPath}; skipping package registration.`);
+  throw new Error(`MainApplication.kt not found at ${mainAppPath}`);
 }
 
 // 3. Patch any legacy RN libraries in node_modules for AGP 8 compatibility
