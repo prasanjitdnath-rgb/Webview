@@ -8,11 +8,11 @@ on:
       build_type:
         description: APK build type
         required: true
-        default: debug
+        default: release
         type: choice
         options:
-          - debug
           - release
+          - debug
 
 jobs:
   build-apk:
@@ -75,18 +75,18 @@ jobs:
       - name: Build APK
         working-directory: android
         env:
-          BUILD_TYPE: ${{ github.event.inputs.build_type || 'debug' }}
+          BUILD_TYPE: ${{ github.event.inputs.build_type || 'release' }}
         run: |
-          if [ "$BUILD_TYPE" = "release" ]; then
-            ./gradlew assembleRelease --no-daemon --stacktrace
-          else
+          if [ "$BUILD_TYPE" = "debug" ]; then
             ./gradlew assembleDebug --no-daemon --stacktrace
+          else
+            ./gradlew assembleRelease --no-daemon --stacktrace
           fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: mediashell-${{ github.event.inputs.build_type || 'debug' }}-apk
+          name: mediashell-${{ github.event.inputs.build_type || 'release' }}-apk
           path: android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 30
