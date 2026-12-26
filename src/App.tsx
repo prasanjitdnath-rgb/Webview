@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
   ActivityIndicator,
   BackHandler,
+  Dimensions,
   Linking,
   Pressable,
   StatusBar,
@@ -12,18 +13,16 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
-import DeviceInfo from 'react-native-device-info';
-import Orientation, {OrientationType} from 'react-native-orientation-locker';
-import SystemSetting from 'react-native-system-setting';
-import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import {WebView, WebViewMessageEvent} from 'react-native-webview';
 import {ControlsModal} from './components/ControlsModal';
 import {CustomIOSSlider} from './components/CustomIOSSlider';
 import {ErrorView} from './components/ErrorView';
+import {Icon, IconName} from './components/Icon';
 import {OfflineView} from './components/OfflineView';
 import {SplashScreen} from './components/SplashScreen';
 import {ToastBanner} from './components/ToastBanner';
 import {APP_CONFIG} from './config';
+import {SystemControls} from './native/SystemControls';
 import {COLORS} from './theme';
 import {DEFAULT_TOGGLE_SETTINGS, ToastState, ToastVariant, ToggleSettings} from './types';
 
@@ -36,13 +35,16 @@ export default function App() {
   const [isConnected, setIsConnected] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [userAgent, setUserAgent] = useState<string | undefined>(undefined);
+  const canGoBackRef = useRef(false);
 
   const [controlsVisible, setControlsVisible] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
   const [unlockPromptVisible, setUnlockPromptVisible] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isLandscape, setIsLandscape] = useState(false);
+  const [isLandscape, setIsLandscape] = useState(() => {
+    const win = Dimensions.get('window');
+    return win.width > win.height;
+  });
   const [modalVisible, setModalVisible] = useState(false);
 
   const [brightness, setBrightness] = useState(0.7);
@@ -85,25 +87,6 @@ export default function App() {
     }, APP_CONFIG.overlayAutoHideMs);
   }, [clearHideTimer]);
 
-  // Fetch device UA and append shell identifier
-  useEffect(() => {
-    let mounted = true;
-    DeviceInfo.getUserAgent()
-      .then(ua => {
-        if (mounted) {
-          setUserAgent(`${ua}${APP_CONFIG.userAgentSuffix}`);
-        }
-      })
-      .catch(() => {
-        if (mounted) {
-          setUserAgent(`Mozilla/5.0${APP_CONFIG.userAgentSuffix}`);
-        }
-      });
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
   // Load persisted overlay toggles
   useEffect(() => {
     AsyncStorage.getItem(APP_CONFIG.storageKeys.toggles)
@@ -116,33 +99,28 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  // Read initial brightness and volume
+  // Read initial brightness and volume via built-in SystemControls native module
   useEffect(() => {
-    SystemSetting.getAppBrightness()
+    SystemControls.getBrightness()
       .then(level => {
-        if (typeof level === 'number' && !Number.isNaN(level) && level >= 0) {
-          setBrightness(Math.max(0, Math.min(1, level)));
+        if (typeof level === 'number' && !Number.isNaN(level)) {
+          setBrightness(Math.max(0.01, Math.min(1, level)));
         }
       })
       .catch(() => {});
-    SystemSetting.getVolume()
+    SystemControls.getVolume()
       .then(vol => {
         if (typeof vol === 'number' && !Number.isNaN(vol)) {
           setVolume(Math.max(0, Math.min(1, vol)));
         }
       })
       .catch(() => {});
-
-    const volumeListener = SystemSetting.addVolumeListener(data => {
-      if (data && typeof data.value === 'number') {
-        setVolume(Math.max(0, Math.min(1, data.value)));
-      }
-    });
-
-    return () => {
-      SystemSetting.removeVolumeListener(volumeListener);
-    };
   }, []);
+
+  // Sync immersive fullscreen mode
+  useEffect(() => {
+    SystemControls.setFullscreen(isFullscreen || isLandscape);
+  }, [isFullscreen, isLandscape]);
 
   // Network reachability listener
   useEffect(() => {
@@ -153,20 +131,15 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Orientation change listener
+  // Track orientation via screen dimensions
   useEffect(() => {
-    const handleOrientationChange = (orientation: OrientationType) => {
-      const landscape =
-        orientation === 'LANDSCAPE-LEFT' || orientation === 'LANDSCAPE-RIGHT';
-      setIsLandscape(landscape);
-    };
-    Orientation.addOrientationListener(handleOrientationChange);
-    return () => {
-      Orientation.removeOrientationListener(handleOrientationChange);
-    };
+    const sub = Dimensions.addEventListener('change', ({window}) => {
+      setIsLandscape(window.width > window.height);
+    });
+    return () => sub.remove();
   }, []);
 
-  // Android hardware back button -> invoke optional page hook `window.pressfromAPP()`
+  // Back button: page hook `window.pressfromAPP()` first, else history, else exit
   useEffect(() => {
     const backAction = () => {
       if (modalVisible) {
@@ -178,9 +151,15 @@ export default function App() {
         resetHideTimer();
         return true;
       }
+      // Offline or error screen: let Android handle Back so the user can leave
+      if (!isConnected || hasError) {
+        return false;
+      }
       webViewRef.current?.injectJavaScript(`
         if (typeof pressfromAPP === 'function') {
           pressfromAPP();
+        } else {
+          window.ReactNativeWebView.postMessage('back_unhandled');
         }
         true;
       `);
@@ -188,7 +167,7 @@ export default function App() {
     };
     const sub = BackHandler.addEventListener('hardwareBackPress', backAction);
     return () => sub.remove();
-  }, [isLocked, modalVisible, resetHideTimer]);
+  }, [hasError, isConnected, isLocked, modalVisible, resetHideTimer]);
 
   // Cleanup timers on unmount
   useEffect(() => {
@@ -200,17 +179,23 @@ export default function App() {
     };
   }, [clearHideTimer]);
 
-  const handleBrightnessChange = useCallback((value: number) => {
-    setBrightness(value);
-    SystemSetting.setAppBrightness(value);
-    resetHideTimer();
-  }, [resetHideTimer]);
+  const handleBrightnessChange = useCallback(
+    (value: number) => {
+      setBrightness(value);
+      SystemControls.setBrightness(value);
+      resetHideTimer();
+    },
+    [resetHideTimer],
+  );
 
-  const handleVolumeChange = useCallback((value: number) => {
-    setVolume(value);
-    SystemSetting.setVolume(value, {showUI: false});
-    resetHideTimer();
-  }, [resetHideTimer]);
+  const handleVolumeChange = useCallback(
+    (value: number) => {
+      setVolume(value);
+      SystemControls.setVolume(value);
+      resetHideTimer();
+    },
+    [resetHideTimer],
+  );
 
   const handleScreenTouch = useCallback(() => {
     if (isLocked) {
@@ -231,10 +216,10 @@ export default function App() {
 
   const handleToggleRotate = useCallback(() => {
     if (isLandscape) {
-      Orientation.lockToPortrait();
+      SystemControls.lockToPortrait();
       setIsLandscape(false);
     } else {
-      Orientation.lockToLandscape();
+      SystemControls.lockToLandscape();
       setIsLandscape(true);
     }
     resetHideTimer();
@@ -275,13 +260,21 @@ export default function App() {
   const handleWebViewMessage = useCallback(
     (event: WebViewMessageEvent) => {
       const raw = event.nativeEvent.data;
+      if (raw === 'back_unhandled') {
+        if (canGoBackRef.current) {
+          webViewRef.current?.goBack();
+        } else {
+          BackHandler.exitApp();
+        }
+        return;
+      }
       if (raw === 'rotate_landscape') {
-        Orientation.lockToLandscape();
+        SystemControls.lockToLandscape();
         setIsLandscape(true);
         return;
       }
       if (raw === 'rotate_portrait') {
-        Orientation.lockToPortrait();
+        SystemControls.lockToPortrait();
         setIsLandscape(false);
         return;
       }
@@ -302,7 +295,6 @@ export default function App() {
 
   const handleRetry = useCallback(() => {
     setHasError(false);
-    setLoading(true);
     NetInfo.fetch().then(state => {
       const online = Boolean(state.isConnected && state.isInternetReachable !== false);
       setIsConnected(online);
@@ -313,7 +305,7 @@ export default function App() {
   }, []);
 
   const renderIconButton = (
-    iconName: string,
+    iconName: IconName,
     onPress: () => void,
     active = false,
   ) => (
@@ -324,9 +316,9 @@ export default function App() {
       ]}
       onPress={onPress}
       activeOpacity={0.75}>
-      <MaterialIcons
+      <Icon
         name={iconName}
-        size={22}
+        size={19}
         color={active ? COLORS.backgroundBlack : COLORS.textWhite}
       />
     </TouchableOpacity>
@@ -334,18 +326,19 @@ export default function App() {
 
   return (
     <View style={styles.root}>
-      <StatusBar hidden={isFullscreen || isLandscape} backgroundColor={COLORS.backgroundBlack} />
+      <StatusBar
+        hidden={isFullscreen || isLandscape}
+        backgroundColor={COLORS.backgroundBlack}
+      />
 
-      {!isConnected ? (
-        <OfflineView onRetry={handleRetry} />
-      ) : hasError ? (
-        <ErrorView onRetry={handleRetry} />
-      ) : (
-        <View style={styles.webViewContainer}>
+      <View style={styles.webViewContainer}>
           <WebView<{}>
             ref={webViewRef}
             source={{uri: APP_CONFIG.defaultUrl}}
-            userAgent={userAgent}
+            applicationNameForUserAgent={APP_CONFIG.userAgentSuffix}
+            onNavigationStateChange={nav => {
+              canGoBackRef.current = nav.canGoBack;
+            }}
             sharedCookiesEnabled
             thirdPartyCookiesEnabled
             javaScriptEnabled
@@ -381,7 +374,7 @@ export default function App() {
             <Pressable style={styles.lockOverlay} onPress={handleScreenTouch}>
               {unlockPromptVisible ? (
                 <TouchableOpacity style={styles.unlockButton} onPress={handleUnlock}>
-                  <MaterialIcons name="lock-open" size={22} color={COLORS.textWhite} />
+                  <Icon name="lock-open" size={18} color={COLORS.textWhite} />
                   <Text style={styles.unlockText}>Tap to Unlock</Text>
                 </TouchableOpacity>
               ) : null}
@@ -399,10 +392,9 @@ export default function App() {
                   setModalVisible(true);
                 })}
                 <View style={styles.topRightActions}>
-                  {renderIconButton('cast', () =>
-                    showToast('Cast', 'Cast option available soon.', 'error'),
-                  )}
-                  {toggles.rotate ? renderIconButton('screen-rotation', handleToggleRotate, isLandscape) : null}
+                  {toggles.rotate
+                    ? renderIconButton('rotate', handleToggleRotate, isLandscape)
+                    : null}
                   {toggles.fullscreen
                     ? renderIconButton(
                         isFullscreen ? 'fullscreen-exit' : 'fullscreen',
@@ -410,7 +402,7 @@ export default function App() {
                         isFullscreen,
                       )
                     : null}
-                  {toggles.lock ? renderIconButton('lock-outline', handleLock) : null}
+                  {toggles.lock ? renderIconButton('lock', handleLock) : null}
                 </View>
               </View>
 
@@ -419,7 +411,7 @@ export default function App() {
                   <CustomIOSSlider
                     value={brightness}
                     onValueChange={handleBrightnessChange}
-                    icon={<MaterialIcons name="brightness-high" size={18} color={COLORS.textWhite} />}
+                    icon={<Icon name="brightness" size={16} color={COLORS.backgroundBlack} />}
                   />
                 ) : (
                   <View />
@@ -428,7 +420,7 @@ export default function App() {
                   <CustomIOSSlider
                     value={volume}
                     onValueChange={handleVolumeChange}
-                    icon={<MaterialIcons name="volume-up" size={18} color={COLORS.textWhite} />}
+                    icon={<Icon name="volume" size={16} color={COLORS.backgroundBlack} />}
                   />
                 ) : (
                   <View />
@@ -436,8 +428,18 @@ export default function App() {
               </View>
             </View>
           ) : null}
-        </View>
-      )}
+
+          {/* Cover the WebView instead of unmounting it, so the page survives */}
+          {!isConnected || hasError ? (
+            <View style={styles.statusOverlay}>
+              {!isConnected ? (
+                <OfflineView onRetry={handleRetry} />
+              ) : (
+                <ErrorView onRetry={handleRetry} />
+              )}
+            </View>
+          ) : null}
+      </View>
 
       <ControlsModal
         visible={modalVisible}
@@ -468,6 +470,10 @@ const styles = StyleSheet.create({
   webView: {
     flex: 1,
     backgroundColor: COLORS.backgroundBlack,
+  },
+  statusOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 60,
   },
   loadingOverlay: {
     ...StyleSheet.absoluteFillObject,

@@ -15,8 +15,6 @@ export const COLORS = {
   backdropMedium: 'rgba(0, 0, 0, 0.4)',
   pillTrack: 'rgba(120, 120, 120, 0.6)',
   pillFill: 'rgba(255, 255, 255, 0.75)',
-  glassSoft: 'rgba(255, 255, 255, 0.1)',
-  glassMedium: 'rgba(255, 255, 255, 0.15)',
   glassBorder: 'rgba(255, 255, 255, 0.2)',
   buttonDark: '#333333',
   buttonBorder: '#cccccc',

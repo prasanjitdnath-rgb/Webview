@@ -1,6 +1,5 @@
 import React from 'react';
-import {Pressable, StyleSheet, Switch, Text, View} from 'react-native';
-import Modal from 'react-native-modal';
+import {Modal, Pressable, StyleSheet, Switch, Text, View} from 'react-native';
 import {COLORS} from '../theme';
 import {ToggleSettings} from '../types';
 
@@ -26,33 +25,39 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   onClose,
 }) => (
   <Modal
-    isVisible={visible}
-    onBackdropPress={onClose}
-    onBackButtonPress={onClose}
-    backdropOpacity={0.65}
-    animationIn="fadeIn"
-    animationOut="fadeOut">
-    <View style={styles.sheet}>
-      <Text style={styles.heading}>Overlay Controls</Text>
-      {ITEMS.map(item => (
-        <View key={item.key} style={styles.row}>
-          <Text style={styles.label}>{item.label}</Text>
-          <Switch
-            value={toggles[item.key]}
-            onValueChange={() => onToggle(item.key)}
-            trackColor={{false: COLORS.borderSlate, true: COLORS.accentBlue}}
-            thumbColor={COLORS.textWhite}
-          />
-        </View>
-      ))}
-      <Pressable style={styles.closeButton} onPress={onClose}>
-        <Text style={styles.closeText}>Done</Text>
+    visible={visible}
+    transparent
+    animationType="fade"
+    onRequestClose={onClose}>
+    <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable style={styles.sheet} onPress={() => {}}>
+        <Text style={styles.heading}>Overlay Controls</Text>
+        {ITEMS.map(item => (
+          <View key={item.key} style={styles.row}>
+            <Text style={styles.label}>{item.label}</Text>
+            <Switch
+              value={toggles[item.key]}
+              onValueChange={() => onToggle(item.key)}
+              trackColor={{false: COLORS.borderSlate, true: COLORS.accentBlue}}
+              thumbColor={COLORS.textWhite}
+            />
+          </View>
+        ))}
+        <Pressable style={styles.closeButton} onPress={onClose}>
+          <Text style={styles.closeText}>Done</Text>
+        </Pressable>
       </Pressable>
-    </View>
+    </Pressable>
   </Modal>
 );
 
 const styles = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    backgroundColor: COLORS.backdropDark,
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
   sheet: {
     backgroundColor: COLORS.background,
     borderRadius: 16,

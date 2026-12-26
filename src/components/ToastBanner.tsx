@@ -1,8 +1,8 @@
 import React from 'react';
 import {ActivityIndicator, StyleSheet, Text, View} from 'react-native';
-import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import {COLORS} from '../theme';
 import {ToastState} from '../types';
+import {Icon} from './Icon';
 
 interface ToastBannerProps {
   toast: ToastState;
@@ -19,9 +19,9 @@ export const ToastBanner: React.FC<ToastBannerProps> = ({toast}) => {
         {toast.variant === 'spinner' ? (
           <ActivityIndicator size="small" color={COLORS.textWhite} />
         ) : (
-          <MaterialIcons
-            name={toast.variant === 'done' ? 'check-circle' : 'error-outline'}
-            size={20}
+          <Icon
+            name={toast.variant === 'done' ? 'check' : 'error'}
+            size={18}
             color={toast.variant === 'done' ? COLORS.accentBlue : COLORS.accentRed}
           />
         )}

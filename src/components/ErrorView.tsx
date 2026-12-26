@@ -1,7 +1,7 @@
 import React from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
-import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import {COLORS} from '../theme';
+import {Icon} from './Icon';
 
 interface ErrorViewProps {
   onRetry: () => void;
@@ -9,7 +9,9 @@ interface ErrorViewProps {
 
 export const ErrorView: React.FC<ErrorViewProps> = ({onRetry}) => (
   <View style={styles.container}>
-    <MaterialIcons name="error-outline" size={56} color={COLORS.accentRed} />
+    <View style={styles.badge}>
+      <Icon name="error" size={34} color={COLORS.accentRed} />
+    </View>
     <Text style={styles.title}>Something Went Wrong</Text>
     <Text style={styles.subtitle}>
       The page could not be loaded. Check your connection or URL configuration.
@@ -27,6 +29,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 32,
+  },
+  badge: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    borderWidth: 2,
+    borderColor: COLORS.accentRed,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   title: {
     color: COLORS.textPrimary,

@@ -15,13 +15,14 @@ A clean-room React Native (TypeScript) implementation replicating the architectu
 | WebView error screen (`Something Went Wrong` + `Retry`) | `src/components/ErrorView.tsx` |
 | Overlay toggles persisted in AsyncStorage key `toggles` | `src/components/ControlsModal.tsx` |
 | Bottom floating toast (`spinner` / `done` / `error`) | `src/components/ToastBanner.tsx` |
-| Brightness, volume, orientation lock, screen lock overlay | `src/App.tsx` (`DeviceBrightness`, `SystemSetting`, `Orientation`) |
+| Brightness, volume, orientation lock, fullscreen, screen lock | `android-template/SystemControlsModule.kt` + `src/native/SystemControls.ts` |
 
 ## Differences from Original APK
 
 - `APP_CONFIG.defaultUrl` defaults to `https://example.com` instead of the original app's external domain.
 - No proprietary `/check.php` token endpoint (`L2NoZWNrLnBocA==`) or original logo assets are included.
-- `android:usesCleartextTraffic` is set to `false` by default in `android-template/AndroidManifest.xml`.
+- Replaced unmaintained third-party native modules (`react-native-system-setting`, `react-native-orientation-locker`, `react-native-modal`, `react-native-gesture-handler`, `react-native-vector-icons`) with a built-in Kotlin native module (`SystemControlsModule.kt`), React Native's built-in `Modal`, and zero-dependency icons (`src/components/Icon.tsx`).
+- `android:usesCleartextTraffic` is set to `false` by default in `android-template/AndroidManifest.xml` (with `tools:replace="android:usesCleartextTraffic"`).
 
 ## Build APK via GitHub Actions
 
@@ -29,13 +30,13 @@ This repository includes `.github/workflows/build-apk.yml` so GitHub can compile
 
 1. Create a new GitHub repository and push the contents of this folder to `main` (make sure hidden folders `.github/` and `.gitignore` are included).
 2. Open your repository's **Actions** tab.
-3. The **Build Android APK** workflow runs automatically on push (or trigger it manually with **Run workflow** and choose `debug` or `release`).
-4. When the run finishes, download the compiled `.apk` from the **Artifacts** section (`mediashell-debug-apk`).
+3. The **Build Android APK** workflow runs automatically on push (defaulting to `release`, which bundles the JS inside the APK and signs with the debug keystore automatically; you can also choose `debug` via **Run workflow**).
+4. When the run finishes, download the compiled `.apk` from the **Artifacts** section (`mediashell-release-apk`).
 
 ## Local Setup
 
 1. Initialize a React Native 0.79 Android project matching `app.json` (`WebViewMediaShell`) and copy `android/`, `babel.config.js`, and `metro.config.js` into this folder.
 2. Install packages: `npm install --legacy-peer-deps`.
-3. Apply Android manifest, FileProvider paths, vector-icon fonts, and AGP 8 compatibility patches: `npm run prepare:android`.
+3. Copy manifest and `SystemControls` Kotlin module, and patch `MainApplication.kt`: `npm run prepare:android`.
 4. Update `src/config.ts` (`defaultUrl`, `userAgentSuffix`, `appName`) for your authorized web app.
 5. Run on Android: `npm run android`.

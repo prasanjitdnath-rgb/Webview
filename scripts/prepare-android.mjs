@@ -9,28 +9,42 @@ if (!fs.existsSync(androidDir)) {
   throw new Error('android/ directory not found. Run React Native init first.');
 }
 
-// 1. Copy AndroidManifest.xml and file_provider_paths.xml from android-template/
-const manifestSrc = path.join(root, 'android-template', 'AndroidManifest.xml');
-const manifestDst = path.join(appDir, 'src', 'main', 'AndroidManifest.xml');
-fs.copyFileSync(manifestSrc, manifestDst);
-
-const xmlDir = path.join(appDir, 'src', 'main', 'res', 'xml');
-fs.mkdirSync(xmlDir, {recursive: true});
+// 1. Copy AndroidManifest.xml from android-template/
 fs.copyFileSync(
-  path.join(root, 'android-template', 'file_provider_paths.xml'),
-  path.join(xmlDir, 'file_provider_paths.xml'),
+  path.join(root, 'android-template', 'AndroidManifest.xml'),
+  path.join(appDir, 'src', 'main', 'AndroidManifest.xml'),
 );
 
-// 2. Link react-native-vector-icons fonts in android/app/build.gradle
-const appGradlePath = path.join(appDir, 'build.gradle');
-let appGradle = fs.readFileSync(appGradlePath, 'utf8');
-const fontsLine = 'apply from: file("../../node_modules/react-native-vector-icons/fonts.gradle")';
-if (!appGradle.includes('react-native-vector-icons/fonts.gradle')) {
-  appGradle += `\n${fontsLine}\n`;
-  fs.writeFileSync(appGradlePath, appGradle, 'utf8');
+// 2. Copy built-in SystemControls Kotlin native module and register in MainApplication.kt
+const pkgRel = path.join('java', 'com', 'webviewmediashell');
+const javaDir = path.join(appDir, 'src', 'main', pkgRel);
+fs.mkdirSync(javaDir, {recursive: true});
+
+for (const ktFile of ['SystemControlsModule.kt', 'SystemControlsPackage.kt']) {
+  fs.copyFileSync(
+    path.join(root, 'android-template', ktFile),
+    path.join(javaDir, ktFile),
+  );
 }
 
-// 3. Patch legacy RN libraries directly in node_modules (avoids Gradle 8.13 afterEvaluate errors)
+const mainAppPath = path.join(javaDir, 'MainApplication.kt');
+if (fs.existsSync(mainAppPath)) {
+  let mainApp = fs.readFileSync(mainAppPath, 'utf8');
+  if (!mainApp.includes('SystemControlsPackage()')) {
+    const updated = mainApp.replace(
+      /(PackageList\(this\)\.packages\.apply\s*\{)/,
+      '$1\n              add(SystemControlsPackage())',
+    );
+    if (updated === mainApp) {
+      throw new Error('Could not register SystemControlsPackage() in MainApplication.kt');
+    }
+    fs.writeFileSync(mainAppPath, updated, 'utf8');
+  }
+} else {
+  console.warn(`MainApplication.kt not found at ${mainAppPath}; skipping package registration.`);
+}
+
+// 3. Patch any legacy RN libraries in node_modules for AGP 8 compatibility
 function findPackageDirs(nodeModulesDir) {
   if (!fs.existsSync(nodeModulesDir)) {
     return [];
@@ -64,14 +78,12 @@ for (const pkgDir of findPackageDirs(path.join(root, 'node_modules'))) {
   let gradleTxt = fs.readFileSync(pkgGradle, 'utf8');
   let changed = false;
 
-  // Replace deprecated Gradle `compile` configuration with `implementation`
   const nextGradle = gradleTxt.replace(/^(\s*)compile(\s+['"(])/gm, '$1implementation$2');
   if (nextGradle !== gradleTxt) {
     gradleTxt = nextGradle;
     changed = true;
   }
 
-  // Add AGP 8 `namespace` from AndroidManifest.xml if missing
   const pkgManifest = path.join(pkgAndroidDir, 'src', 'main', 'AndroidManifest.xml');
   if (fs.existsSync(pkgManifest)) {
     const manifestTxt = fs.readFileSync(pkgManifest, 'utf8');
@@ -105,7 +117,7 @@ if (fs.existsSync(stringsPath)) {
   fs.writeFileSync(stringsPath, stringsXml, 'utf8');
 }
 
-// 5. Set newArchEnabled=false for broad compatibility with community modules
+// 5. Set newArchEnabled=false for reliable compilation across community modules
 const gradlePropsPath = path.join(androidDir, 'gradle.properties');
 if (fs.existsSync(gradlePropsPath)) {
   let props = fs.readFileSync(gradlePropsPath, 'utf8');

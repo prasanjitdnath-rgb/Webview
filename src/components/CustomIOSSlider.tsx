@@ -33,6 +33,11 @@ export const CustomIOSSlider: React.FC<CustomIOSSliderProps> = ({
   const [trackHeight, setTrackHeight] = useState(height);
   const trackHeightRef = useRef(height);
   const startValueRef = useRef(value);
+  // Latest props, so the PanResponder can be created once and survive a drag
+  const valueRef = useRef(value);
+  const onChangeRef = useRef(onValueChange);
+  valueRef.current = value;
+  onChangeRef.current = onValueChange;
 
   const handleLayout = (event: LayoutChangeEvent) => {
     const measured = event.nativeEvent.layout.height;
@@ -48,7 +53,7 @@ export const CustomIOSSlider: React.FC<CustomIOSSliderProps> = ({
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,
         onPanResponderGrant: () => {
-          startValueRef.current = clamp(value);
+          startValueRef.current = clamp(valueRef.current);
         },
         onPanResponderMove: (
           _evt: GestureResponderEvent,
@@ -56,10 +61,10 @@ export const CustomIOSSlider: React.FC<CustomIOSSliderProps> = ({
         ) => {
           const denominator = trackHeightRef.current || 1;
           const delta = -gestureState.dy / denominator;
-          onValueChange(clamp(startValueRef.current + delta));
+          onChangeRef.current(clamp(startValueRef.current + delta));
         },
       }),
-    [onValueChange, value],
+    [],
   );
 
   const fillHeight = Math.round(clamp(value) * trackHeight);
